@@ -389,7 +389,12 @@ func _desktop_control(delta: float) -> void:
 
 	# Jug: rotate, then translate so the spout lip sits above the target
 	# (like Unity's RotationControl). Spout is on the jug's -X side, so +Z tips it.
-	var jb := Basis(Vector3.UP, deg_to_rad(_jug_yaw)) * Basis(Vector3.BACK, deg_to_rad(_jug_tilt))
+	# Hand-held: the spout points away from the camera (handle toward you),
+	# and Q/E turn it from there. The spout is the model's -X, so -90° lines it up
+	# with the camera's forward.
+	var view_yaw := 0.0 if _top_down else _cam_yaw
+	var yaw := view_yaw - 90.0 + _jug_yaw
+	var jb := Basis(Vector3.UP, deg_to_rad(yaw)) * Basis(Vector3.BACK, deg_to_rad(_jug_tilt))
 	_jug.global_transform = Transform3D(jb * _jug_rest.basis, _jug_rest.origin)
 	var goal := _target + Vector3(0, _pour_height, 0)
 	_jug.global_position += goal - _spout.global_position
@@ -550,6 +555,7 @@ func _impact(hit: Dictionary, out_ml: float, flow_ml_s: float, dt: float) -> Dic
 	_stats.speed = speed
 	_stats.max_speed = maxf(_stats.max_speed, speed)
 	_stats.angle = rad_to_deg(atan2(Vector2(v_local.x, v_local.z).length(), -v_local.y))
+	_stats.dir = Vector2(v_local.x, v_local.z)
 	_stats.pen = pen
 	_stats.penetrated_ml += out_ml * pen
 	_stats.floated_ml += out_ml * (1.0 - pen)
