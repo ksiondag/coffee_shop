@@ -1,0 +1,14 @@
+[remap]
+
+importer="glsl"
+type="RDShaderFile"
+uid="uid://b7wmh7rtf1mue"
+path="res://.godot/imported/surface_exchange.glsl-f74493123097fe8ef500cf330a88c764.res"
+
+[deps]
+
+source_file="res://prototype3d/shaders/surface_exchange.glsl"
+dest_files=["res://.godot/imported/surface_exchange.glsl-f74493123097fe8ef500cf330a88c764.res"]
+
+[params]
+

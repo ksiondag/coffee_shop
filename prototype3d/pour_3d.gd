@@ -1,9 +1,18 @@
 extends Node3D
 
 # AI-SLOP PROTOTYPE: throwaway 3D pour playground.
-# Reuses FluidFields + Fluids2D. The dye texture is drawn on a disc inside the
-# cup. The jug's spout is projected straight down onto that disc and splats
-# into the sim.
+#
+# 2D sim (FluidFields/Fluids2D) = the latte surface.
+# 3D sim (Fluid3D, low res) = the coffee under the surface.
+#
+# Stream: ballistic from the spout. Exit speed grows with tilt, gravity adds
+# speed with height. The impact velocity (speed + angle) decides:
+#   - slow impact: milk floats. Dye goes on the surface, plus a surface
+#     source (the volume added on top pushes the crema outward).
+#   - fast impact: milk penetrates. A jet is driven into the 3D body along
+#     the impact direction. That pulls the surface down at the impact (a sink).
+#     The 3D pressure solve decides where liquid comes back up (sources), and
+#     surfacing liquid brings up the milk that was carried under.
 #
 # Controls:
 #   mouse move        move jug (spout follows cursor over the cup)
@@ -13,43 +22,67 @@ extends Node3D
 #   right drag        orbit camera
 #   shift + wheel     zoom camera
 #   T                 toggle top-down camera
-#   R                 reset coffee
+#   V                 cycle surface view: latte / sources+sinks / milk under surface
+#   X                 toggle 3D cross-section along the pour direction
+#   C                 toggle 3D coupling (compare against plain 2D)
+#   R                 reset
 #   H                 toggle tuning panel
 
 const FluidFields = preload("res://fluid/fluid_fields.gd")
 const GaussianSplat = preload("res://fluid/fluids2d/gaussian_splat.gd")
+const Fluid3D = preload("res://prototype3d/fluid3d.gd")
+
+const GRAVITY := 9.8
 
 @export_group("Sim")
 @export var sim_resolution: int = 128
 @export var dye_resolution: int = 1024
 
-@export_group("Pour")
-# Velocity splat strength along the spout direction (texels/sec added per frame)
-@export var pour_force: float = 30.0
-# How much the jug's own motion pushes the fluid (1 = matches jug speed)
-@export var motion_gain: float = 1.0
-# Gaussian radius (same units as GaussianSplat: exp(-d^2 / r))
-@export var velocity_radius: float = 0.0015
-@export var dye_radius: float = 0.0003
-# Dye added per second at full flow
-@export var dye_rate: float = 30.0
-# Above this height the milk "sinks" under the crema (less dye, more push)
-@export var sink_height_low: float = 0.03
-@export var sink_height_high: float = 0.15
+@export_group("Stream")
+# Exit speed out of the spout (m/s) at full tilt
+@export var exit_speed: float = 0.35
+# Stream speed scale into sim units. The real 1-2 m/s impact speeds are far
+# too fast for these grids, so they're scaled down.
+@export var sim_speed_scale: float = 0.15
 @export var tilt_max_deg: float = 75.0
 @export var tilt_pour_start_deg: float = 35.0
 @export var tilt_speed_deg: float = 120.0
+@export var motion_gain: float = 1.0
+
+@export_group("Penetration")
+# Impact speed (m/s) where milk starts / fully penetrates. Speed from height
+# alone is about sqrt(2gh): 3cm=0.77, 6cm=1.08, 10cm=1.4, 15cm=1.7
+@export var penetrate_speed_low: float = 0.9
+@export var penetrate_speed_high: float = 1.6
+# How deep the jet reaches (cells per m/s of vertical impact speed)
+@export var penetration_depth: float = 6.0
+# Jet radius in 3D cells
+@export var jet_radius: float = 1.5
+# Milk carried below per second
+@export var jet_milk_rate: float = 8.0
+
+@export_group("Surface splat")
+@export var surface_force: float = 1.0
+@export var velocity_radius: float = 0.0015
+@export var dye_radius: float = 0.0003
+@export var dye_rate: float = 30.0
+# Surface source (1/s) from milk floating on top
+@export var float_source: float = 4.0
+@export var float_source_radius: float = 0.0008
 
 @export_group("Look")
 @export var coffee_color: Color = Color(0.29, 0.118, 0.059)
 @export var milk_color: Color = Color(0.97, 0.93, 0.85)
 
-# Cup geometry measured from latteCup.fbx (rim at y=0.188, inner radius ~0.075)
+# Cup geometry measured from latteCup.fbx (rim at y=0.188, inner radius ~0.075,
+# floor at ~0.096)
 const SURFACE_Y := 0.172
 const SURFACE_RADIUS := 0.072
+const BOTTOM_Y := 0.096
 
 @onready var _fluids2d: Node = $Fluids2D
 @onready var _surface: MeshInstance3D = $Cup/CoffeeSurface
+@onready var _slice: MeshInstance3D = $Cup/Slice
 @onready var _jug_rig: Node3D = $JugRig
 @onready var _jug_tilt: Node3D = $JugRig/Tilt
 @onready var _spout: Marker3D = $JugRig/Tilt/Spout
@@ -60,6 +93,7 @@ const SURFACE_RADIUS := 0.072
 @onready var _panel: Control = $UI/Panel
 
 var _fields: FluidFields
+var _fluid3d: Fluid3D
 var _velocity_splat: GaussianSplat
 var _dye_splat: GaussianSplat
 var _dye_texture := Texture2DRD.new()
@@ -75,6 +109,8 @@ var _cam_pitch := -40.0
 var _cam_dist := 0.55
 var _top_down := false
 var _orbiting := false
+var _view_mode := 0
+const VIEW_NAMES := ["latte", "sources(red)/sinks(blue)", "milk under surface"]
 
 
 func _ready() -> void:
@@ -88,15 +124,27 @@ func _ready() -> void:
 	# Fluids2D owns the fields and releases them on exit
 	_fluids2d.fluid_fields = _fields
 	_fluids2d.initialize()
+	_fluid3d = Fluid3D.new(_fields)
+	_fluid3d.cup_taper = 1.0 - pow((0.034 / SURFACE_RADIUS), 2.0)
+	_fluids2d.fluid3d = _fluid3d
 
 	_velocity_splat = GaussianSplat.new(_fields.velocity)
 	_dye_splat = GaussianSplat.new(_fields.dye)
 
 	var mat: ShaderMaterial = _surface.material_override
 	mat.set_shader_parameter("dye", _dye_texture)
-	mat.set_shader_parameter("radius", SURFACE_RADIUS)
+	mat.set_shader_parameter("sources", _fluid3d.source_texture)
 	_surface.position.y = SURFACE_Y
 	_surface.mesh.size = Vector2.ONE * SURFACE_RADIUS * 2.0
+
+	var slice_mat: ShaderMaterial = _slice.material_override
+	slice_mat.set_shader_parameter("volume", _fluid3d.slice_texture)
+	slice_mat.set_shader_parameter("cup_radius", SURFACE_RADIUS)
+	slice_mat.set_shader_parameter("surface_y", SURFACE_Y)
+	slice_mat.set_shader_parameter("bottom_y", BOTTOM_Y)
+	slice_mat.set_shader_parameter("cup_taper", _fluid3d.cup_taper)
+	_slice.mesh.size = Vector2(SURFACE_RADIUS * 2.0, SURFACE_Y - BOTTOM_Y)
+	_slice.visible = false
 
 	_build_panel()
 	_update_jug(0.0)
@@ -137,10 +185,17 @@ func _unhandled_input(event: InputEvent) -> void:
 		match event.keycode:
 			KEY_R:
 				_fields.clear_to_zero()
+				_fluid3d.reset()
 			KEY_T:
 				_top_down = not _top_down
 			KEY_H:
 				_panel.visible = not _panel.visible
+			KEY_V:
+				_view_mode = (_view_mode + 1) % VIEW_NAMES.size()
+			KEY_X:
+				_slice.visible = not _slice.visible
+			KEY_C:
+				_fluids2d.coupling_enabled = not _fluids2d.coupling_enabled
 
 
 func _update_target(screen_pos: Vector2) -> void:
@@ -163,7 +218,17 @@ func _process(delta: float) -> void:
 
 	_update_camera()
 	_update_jug(delta)
+	# Cross-section follows the pour direction, through the impact point
+	_slice.rotation_degrees = Vector3(0, _jug_yaw, 0)
+	_slice.position = Vector3(0, (SURFACE_Y + BOTTOM_Y) * 0.5, 0)
+	var normal := _slice.global_basis.z
+	_slice.position += normal * normal.dot(Vector3(_target.x, 0, _target.z))
 	_pour(delta)
+
+	var mat: ShaderMaterial = _surface.material_override
+	mat.set_shader_parameter("coffee_color", coffee_color)
+	mat.set_shader_parameter("milk_color", milk_color)
+	mat.set_shader_parameter("view_mode", _view_mode)
 
 
 func _update_camera() -> void:
@@ -198,35 +263,78 @@ func _pour(delta: float) -> void:
 	var flow := _flow()
 	_stream.visible = flow > 0.0
 	if flow <= 0.0:
-		_update_hud(0.0, false)
+		_fluid3d.set_jet(_inactive_jet())
+		_update_hud(flow, false, Vector3.ZERO, 0.0)
 		return
 
-	# Stream falls straight down onto the surface
-	var hit := Vector3(spout.x, SURFACE_Y, spout.z)
-	var height := spout.y - SURFACE_Y
-	_stream.global_position = (spout + hit) * 0.5
-	_stream.scale = Vector3(0.4 + flow, maxf(height, 0.001), 0.4 + flow)
+	# Ballistic stream: leaves along the spout direction, plus jug motion
+	var forward := -_jug_rig.global_basis.x
+	forward.y = 0.0
+	forward = forward.normalized()
+	var v0 := forward * exit_speed * flow + spout_velocity * motion_gain
+	var height := maxf(spout.y - SURFACE_Y, 0.0)
+	# Solve height = -v0.y t + g t^2 / 2 for the fall time
+	var t := (v0.y + sqrt(v0.y * v0.y + 2.0 * GRAVITY * height)) / GRAVITY
+	var hit := spout + v0 * t + Vector3(0, -0.5 * GRAVITY * t * t, 0)
+	hit.y = SURFACE_Y
+	var impact := v0 + Vector3(0, -GRAVITY * t, 0)
+	_place_stream(spout, hit, flow)
 
 	var local := _surface.to_local(hit)
 	var in_cup := Vector2(local.x, local.z).length() < SURFACE_RADIUS
-	_update_hud(flow, in_cup)
+	var speed := impact.length()
+	# 0 = milk floats on top, 1 = milk penetrates under the crema
+	var pen := smoothstep(penetrate_speed_low, penetrate_speed_high, speed)
+	_update_hud(flow, in_cup, impact, pen)
 	if not in_cup:
+		_fluid3d.set_jet(_inactive_jet())
 		return
 
 	var uv := Vector2(local.x, local.z) / (2.0 * SURFACE_RADIUS) + Vector2(0.5, 0.5)
 
-	# 0 = pouring close (milk sits on top), 1 = pouring high (milk sinks, pushes)
-	var sink := clampf(inverse_lerp(sink_height_low, sink_height_high, height), 0.0, 1.0)
+	# Into the 3D body (cells/s)
+	var cells_per_m := float(_fluid3d.grid.x) / (2.0 * SURFACE_RADIUS)
+	var jet_vel := impact * cells_per_m * sim_speed_scale
+	_fluid3d.set_jet({
+		"active": pen > 0.0,
+		"pos": Vector3(uv.x * _fluid3d.grid.x, _fluid3d.grid.y, uv.y * _fluid3d.grid.z),
+		"vel": jet_vel * pen,
+		"radius": jet_radius * (0.5 + 0.5 * flow),
+		"penetration": maxf(-impact.y * penetration_depth * pen, 0.5),
+		"milk": jet_milk_rate * flow * pen,
+		"impact_uv": uv,
+		"float_source": float_source * flow * (1.0 - pen),
+		"float_radius": float_source_radius,
+	})
 
-	var forward := -_jug_rig.global_basis.x
-	var dir := Vector2(forward.x, forward.z).normalized()
-	# Jug motion in world m/s -> sim texels/s
-	var meters_to_texels := float(sim_resolution) / (2.0 * SURFACE_RADIUS)
-	var motion := Vector2(spout_velocity.x, spout_velocity.z) * meters_to_texels * motion_gain * delta
-	var force := dir * pour_force * flow * (0.5 + sink) + motion
-	var dye_amount := dye_rate * flow * delta * (1.0 - sink)
-
+	# On the surface: the horizontal part of the impact drags the crema
+	var sim_per_m := float(sim_resolution) / (2.0 * SURFACE_RADIUS)
+	var horiz := Vector2(impact.x, impact.z) * sim_per_m * sim_speed_scale
+	var force := horiz * surface_force * flow * (1.0 - 0.5 * pen) * delta * 60.0
+	var dye_amount := dye_rate * flow * delta * (1.0 - pen)
 	RenderingServer.call_on_render_thread(_splat.bind(uv, force, dye_amount))
+
+
+func _inactive_jet() -> Dictionary:
+	return {
+		"active": false, "pos": Vector3.ZERO, "vel": Vector3.ZERO, "radius": 1.0,
+		"penetration": 1.0, "milk": 0.0, "impact_uv": Vector2.ZERO,
+		"float_source": 0.0, "float_radius": float_source_radius,
+	}
+
+
+func _place_stream(from: Vector3, to: Vector3, flow: float) -> void:
+	var mid := (from + to) * 0.5
+	var dir := to - from
+	var length := maxf(dir.length(), 0.001)
+	var up := dir / length
+	var side := up.cross(Vector3.FORWARD)
+	if side.length() < 0.01:
+		side = up.cross(Vector3.RIGHT)
+	side = side.normalized()
+	var b := Basis(side, up, side.cross(up)).orthonormalized()
+	var w := 0.4 + flow
+	_stream.global_transform = Transform3D(b * Basis.from_scale(Vector3(w, length, w)), mid)
 
 
 # Runs on the render thread so the splat lands before this frame's Fluids2D step
@@ -237,29 +345,47 @@ func _splat(uv: Vector2, force: Vector2, dye_amount: float) -> void:
 		_dye_splat.process(uv, Color(dye_amount, dye_amount, dye_amount, 0), dye_radius)
 
 
-func _update_hud(flow: float, in_cup: bool) -> void:
+func _update_hud(flow: float, in_cup: bool, impact: Vector3, pen: float) -> void:
+	var angle := rad_to_deg(atan2(Vector2(impact.x, impact.z).length(), -impact.y)) if flow > 0 else 0.0
 	_hud.text = (
-		"LMB pour | wheel height | Q/E rotate jug | RMB orbit | shift+wheel zoom | T top-down | R reset | H panel\n"
-		+ "height %.3f  tilt %.0f  flow %.2f  %s  fps %d"
-		% [_pour_height, _tilt, flow, "IN CUP" if in_cup else "", Engine.get_frames_per_second()]
+		"LMB pour | wheel height | Q/E rotate | RMB orbit | shift+wheel zoom | T top | V view | X slice | C coupling | R reset | H panel\n"
+		+ "height %.3f  tilt %.0f  flow %.2f  impact %.2f m/s @ %.0f° from vertical  penetration %.2f  %s\n"
+		% [_pour_height, _tilt, flow, impact.length(), angle, pen, "IN CUP" if in_cup else ""]
+		+ "view: %s   3D coupling: %s   fps %d"
+		% [VIEW_NAMES[_view_mode], "on" if _fluids2d.coupling_enabled else "OFF", Engine.get_frames_per_second()]
 	)
-	(_surface.material_override as ShaderMaterial).set_shader_parameter("coffee_color", coffee_color)
-	(_surface.material_override as ShaderMaterial).set_shader_parameter("milk_color", milk_color)
 
 
 # Quick slider panel for live tuning. [property, min, max, target object]
 func _build_panel() -> void:
+	var scroll := ScrollContainer.new()
+	scroll.custom_minimum_size = Vector2(250, 700)
+	_panel.add_child(scroll)
 	var box := VBoxContainer.new()
-	_panel.add_child(box)
+	scroll.add_child(box)
 	var rows := [
-		["pour_force", 0.0, 200.0, self],
+		["exit_speed", 0.0, 2.0, self],
+		["sim_speed_scale", 0.01, 1.0, self],
 		["motion_gain", 0.0, 5.0, self],
+		["penetrate_speed_low", 0.0, 3.0, self],
+		["penetrate_speed_high", 0.1, 4.0, self],
+		["penetration_depth", 0.0, 20.0, self],
+		["jet_radius", 0.5, 5.0, self],
+		["jet_milk_rate", 0.0, 40.0, self],
+		["surface_force", 0.0, 5.0, self],
 		["velocity_radius", 0.0001, 0.01, self],
 		["dye_radius", 0.00005, 0.005, self],
 		["dye_rate", 0.0, 200.0, self],
-		["sink_height_low", 0.0, 0.2, self],
-		["sink_height_high", 0.01, 0.3, self],
-		["tilt_speed_deg", 10.0, 400.0, self],
+		["float_source", 0.0, 30.0, self],
+		["float_source_radius", 0.0001, 0.01, self],
+		["jet_coupling", 0.0, 200.0, _fluid3d],
+		["damping", 0.0, 5.0, _fluid3d],
+		["buoyancy", -20.0, 20.0, _fluid3d],
+		["milk_decay", 0.0, 2.0, _fluid3d],
+		["jacobi_iterations", 1, 80, _fluid3d],
+		["source_gain", 0.0, 5.0, _fluid3d],
+		["surfacing_gain", 0.0, 3.0, _fluid3d],
+		["dilution_gain", 0.0, 10.0, _fluid3d],
 		["velocity_dissipation", 0.0, 10.0, _fields],
 		["dye_dissipation", 0.0, 2.0, _fields],
 		["vorticity", 0.0, 50.0, _fields],
@@ -269,19 +395,19 @@ func _build_panel() -> void:
 	for row in rows:
 		var prop: String = row[0]
 		var target: Object = row[3]
+		var is_int: bool = target.get(prop) is int
 		var label := Label.new()
 		box.add_child(label)
 		var slider := HSlider.new()
 		slider.custom_minimum_size.x = 220
 		slider.min_value = row[1]
 		slider.max_value = row[2]
-		slider.step = 1.0 if target.get(prop) is int else (row[2] - row[1]) / 1000.0
+		slider.step = 1.0 if is_int else (row[2] - row[1]) / 1000.0
 		slider.value = target.get(prop)
+		slider.focus_mode = Control.FOCUS_NONE
 		box.add_child(slider)
 		var refresh := func(v: float) -> void:
-			target.set(prop, int(v) if target.get(prop) is int else v)
+			target.set(prop, int(v) if is_int else v)
 			label.text = "%s: %s" % [prop, str(snappedf(v, 0.00001))]
 		slider.value_changed.connect(refresh)
 		refresh.call(slider.value)
-		# Keep sliders from eating the pour click focus
-		slider.focus_mode = Control.FOCUS_NONE

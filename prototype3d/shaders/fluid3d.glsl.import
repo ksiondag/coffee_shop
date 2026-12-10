@@ -1,0 +1,14 @@
+[remap]
+
+importer="glsl"
+type="RDShaderFile"
+uid="uid://c56y2brrceca1"
+path="res://.godot/imported/fluid3d.glsl-df7050c4fd43dca04105820ccb80d947.res"
+
+[deps]
+
+source_file="res://prototype3d/shaders/fluid3d.glsl"
+dest_files=["res://.godot/imported/fluid3d.glsl-df7050c4fd43dca04105820ccb80d947.res"]
+
+[params]
+

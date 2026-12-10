@@ -1,10 +1,11 @@
 [gd_scene format=3]
 
 [ext_resource type="Script" path="res://prototype3d/pour_3d.gd" id="1_pour"]
-[ext_resource type="Script" path="res://fluid/fluids2d.gd" id="2_fluids"]
+[ext_resource type="Script" path="res://prototype3d/coupled_fluids2d.gd" id="2_fluids"]
 [ext_resource type="PackedScene" path="res://prototype3d/models/latteCup.fbx" id="3_cup"]
 [ext_resource type="PackedScene" path="res://prototype3d/models/milkJug.fbx" id="4_jug"]
 [ext_resource type="Shader" path="res://prototype3d/coffee_surface.gdshader" id="5_surface"]
+[ext_resource type="Shader" path="res://prototype3d/slice.gdshader" id="6_slice"]
 
 [sub_resource type="ProceduralSkyMaterial" id="sky_mat"]
 sky_top_color = Color(0.55, 0.6, 0.7, 1)
@@ -36,6 +37,13 @@ shader = ExtResource("5_surface")
 
 [sub_resource type="PlaneMesh" id="surface_mesh"]
 size = Vector2(0.144, 0.144)
+
+[sub_resource type="ShaderMaterial" id="slice_mat"]
+render_priority = 0
+shader = ExtResource("6_slice")
+
+[sub_resource type="QuadMesh" id="slice_mesh"]
+size = Vector2(0.144, 0.076)
 
 [sub_resource type="StandardMaterial3D" id="stream_mat"]
 albedo_color = Color(0.97, 0.93, 0.85, 1)
@@ -69,6 +77,11 @@ mesh = SubResource("table_mesh")
 transform = Transform3D(1, 0, 0, 0, 1, 0, 0, 0, 1, 0, 0.172, 0)
 mesh = SubResource("surface_mesh")
 material_override = SubResource("surface_mat")
+
+[node name="Slice" type="MeshInstance3D" parent="Cup"]
+transform = Transform3D(1, 0, 0, 0, 1, 0, 0, 0, 1, 0, 0.134, 0)
+mesh = SubResource("slice_mesh")
+material_override = SubResource("slice_mat")
 
 [node name="JugRig" type="Node3D" parent="."]
 
@@ -111,6 +124,6 @@ anchor_right = 1.0
 offset_left = -250.0
 offset_top = 10.0
 offset_right = -10.0
-offset_bottom = 400.0
+offset_bottom = 720.0
 grow_horizontal = 0
 mouse_filter = 0
