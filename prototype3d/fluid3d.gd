@@ -16,6 +16,7 @@ const FluidFields = preload("res://fluid/fluid_fields.gd")
 
 const FLUID3D_SHADER := "res://prototype3d/shaders/fluid3d.glsl"
 const EXCHANGE_SHADER := "res://prototype3d/shaders/surface_exchange.glsl"
+const SPIN_SHADER := "res://prototype3d/shaders/frame_spin.glsl"
 
 enum { MODE_FORCE, MODE_ADVECT, MODE_DIVERGENCE, MODE_JACOBI, MODE_GRADIENT }
 
@@ -49,11 +50,14 @@ var _jet := {
 	"impact_uv": Vector2(0.5, 0.5),
 	"float_source": 0.0, # 1/s, gentle pour adds volume on top
 	"float_radius": 0.0005,
+	"level": 1.0, # fill level, 0..1 of the rim height
+	"spin_dw": 0.0, # change in mug spin rate this frame (rad/s)
 }
 
 var _fields: FluidFields
 var _fluid: GpuPass
 var _exchange: GpuPass
+var _spin: GpuPass
 var _rd: RenderingDevice
 var _vel: Array[RID] = []
 var _p: Array[RID] = []
@@ -68,7 +72,7 @@ func _init(fields: FluidFields) -> void:
 
 
 func set_jet(jet: Dictionary) -> void:
-	_jet = jet.duplicate()
+	_jet = _jet.merged(jet, true)
 
 
 func reset() -> void:
@@ -81,6 +85,7 @@ func _create() -> void:
 	_rd = RenderingServer.get_rendering_device()
 	_fluid = GpuPass.new(FLUID3D_SHADER, Vector3i(4, 4, 4))
 	_exchange = GpuPass.new(EXCHANGE_SHADER, Vector3i(8, 8, 1))
+	_spin = GpuPass.new(SPIN_SHADER, Vector3i(8, 8, 1))
 	for i in 2:
 		_vel.append(_make_3d())
 		_p.append(_make_3d())
@@ -136,7 +141,7 @@ func _run(mode: int, delta: float) -> void:
 		j.pos.x, j.pos.y, j.pos.z, 1.0 if j.active else 0.0,
 		j.vel.x, j.vel.y, j.vel.z, j.radius,
 		j.penetration, jet_coupling, j.milk, cup_taper,
-		milk_decay, 0, 0, 0,
+		milk_decay, maxf(j.level, 0.1), j.spin_dw, 0,
 	])
 	_fluid.dispatch(_images(), push, grid)
 
@@ -154,6 +159,14 @@ func step(delta: float) -> void:
 	if _fluid == null:
 		return
 	_jet_now = _jet
+	if absf(_jet_now.spin_dw) > 0.0:
+		var vel := _fields.velocity
+		_spin.dispatch(
+			[vel.get_texture_rd(), vel.get_write_texture_rd()],
+			PackedFloat32Array([_jet_now.spin_dw]),
+			Vector3i(int(vel.get_size().x), int(vel.get_size().y), 1),
+		)
+		vel.swap()
 	_run(MODE_FORCE, delta)
 	_swap_vel()
 	_run(MODE_ADVECT, delta)
@@ -210,6 +223,7 @@ func _free() -> void:
 	if _fluid != null:
 		_fluid.release()
 		_exchange.release()
+		_spin.release()
 	for t in _vel + _p + [_div, _source]:
 		if t.is_valid():
 			_rd.free_rid(t)
@@ -217,3 +231,4 @@ func _free() -> void:
 	_p.clear()
 	_fluid = null
 	_exchange = null
+	_spin = null

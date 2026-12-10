@@ -10,6 +10,15 @@ const Fluid3D = preload("res://prototype3d/fluid3d.gd")
 
 var fluid3d: Fluid3D
 var coupling_enabled := true
+# When >= 0, used instead of the frame delta (recording playback)
+var delta_override := -1.0
+
+
+func _process(delta: float) -> void:
+	if not _initialized:
+		return
+	var d := delta_override if delta_override >= 0.0 else delta
+	RenderingServer.call_on_render_thread(_step.bind(d))
 
 
 func _step(delta: float) -> void:

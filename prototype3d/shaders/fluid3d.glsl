@@ -19,7 +19,7 @@ layout(push_constant, std430) uniform Params {
 	vec4 jet_pos;   // entry point on the surface (cells), active
 	vec4 jet_vel;   // jet velocity (cells/s), jet radius (cells)
 	vec4 jet_extra; // penetration (cells), coupling (1/s), milk rate, cup taper
-	vec4 misc;      // milk decay (1/s)
+	vec4 misc;      // milk decay (1/s), fill level (0..1 of rim), spin change dw (rad/s)
 } pc;
 
 const int MODE_FORCE = 0;
@@ -30,12 +30,14 @@ const int MODE_GRADIENT = 4;
 
 ivec3 N;
 
-// Bowl-shaped cup: radius shrinks toward the bottom (t = 0)
+// Bowl-shaped cup: radius shrinks toward the bottom (t = 0). The grid spans
+// floor..liquid surface, so t is scaled by the fill level to get the rim
+// fraction used by the cup profile.
 bool is_fluid(ivec3 c) {
 	if (any(lessThan(c, ivec3(0))) || any(greaterThanEqual(c, N))) {
 		return false;
 	}
-	float t = (float(c.y) + 0.5) / float(N.y);
+	float t = (float(c.y) + 0.5) / float(N.y) * pc.misc.y;
 	float r = sqrt(max(1.0 - (1.0 - t) * (1.0 - t) * pc.jet_extra.w, 0.0));
 	vec2 d = (vec2(c.xz) + 0.5) / vec2(N.xz) * 2.0 - 1.0;
 	return length(d) <= r;
@@ -83,6 +85,10 @@ void main() {
 		v.xyz /= 1.0 + pc.p0.z * dt;
 		v.w /= 1.0 + pc.misc.x * dt;
 		v.y += pc.p0.w * v.w * dt;
+		// Mug spin change: liquid keeps its rotation, so it counter-rotates in the mug frame
+		vec2 r = vec2(c.xz) + 0.5 - vec2(N.xz) * 0.5;
+		v.x -= pc.misc.z * r.y;
+		v.z += pc.misc.z * r.x;
 		if (pc.jet_pos.w > 0.5) {
 			// Jet continues along its impact direction, fading with penetration depth
 			vec3 p = vec3(c) + 0.5;

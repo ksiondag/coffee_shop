@@ -4,8 +4,9 @@
 [ext_resource type="Script" path="res://prototype3d/coupled_fluids2d.gd" id="2_fluids"]
 [ext_resource type="PackedScene" path="res://prototype3d/models/latteCup.fbx" id="3_cup"]
 [ext_resource type="PackedScene" path="res://prototype3d/models/milkJug.fbx" id="4_jug"]
-[ext_resource type="Shader" path="res://prototype3d/coffee_surface.gdshader" id="5_surface"]
+[ext_resource type="Shader" path="res://prototype3d/liquid_surface.gdshader" id="5_surface"]
 [ext_resource type="Shader" path="res://prototype3d/slice.gdshader" id="6_slice"]
+[ext_resource type="Script" path="res://prototype3d/vessel.gd" id="7_vessel"]
 
 [sub_resource type="ProceduralSkyMaterial" id="sky_mat"]
 sky_top_color = Color(0.55, 0.6, 0.7, 1)
@@ -27,35 +28,39 @@ tonemap_mode = 2
 albedo_color = Color(0.42, 0.28, 0.18, 1)
 roughness = 0.6
 
-[sub_resource type="PlaneMesh" id="table_mesh"]
+[sub_resource type="BoxMesh" id="table_mesh"]
 material = SubResource("table_mat")
-size = Vector2(2, 2)
+size = Vector3(1.2, 0.04, 0.7)
 
-[sub_resource type="ShaderMaterial" id="surface_mat"]
+[sub_resource type="StandardMaterial3D" id="floor_mat"]
+albedo_color = Color(0.3, 0.3, 0.32, 1)
+
+[sub_resource type="PlaneMesh" id="floor_mesh"]
+material = SubResource("floor_mat")
+size = Vector2(6, 6)
+
+[sub_resource type="ShaderMaterial" id="mug_surface_mat"]
 render_priority = 0
 shader = ExtResource("5_surface")
+shader_parameter/use_dye = true
+
+[sub_resource type="ShaderMaterial" id="jug_surface_mat"]
+render_priority = 0
+shader = ExtResource("5_surface")
+shader_parameter/use_dye = false
 
 [sub_resource type="PlaneMesh" id="surface_mesh"]
-size = Vector2(0.144, 0.144)
+size = Vector2(1, 1)
 
 [sub_resource type="ShaderMaterial" id="slice_mat"]
 render_priority = 0
 shader = ExtResource("6_slice")
 
 [sub_resource type="QuadMesh" id="slice_mesh"]
-size = Vector2(0.144, 0.076)
+size = Vector2(1, 1)
 
-[sub_resource type="StandardMaterial3D" id="stream_mat"]
-albedo_color = Color(0.97, 0.93, 0.85, 1)
-roughness = 0.3
-
-[sub_resource type="CylinderMesh" id="stream_mesh"]
-material = SubResource("stream_mat")
-top_radius = 0.004
-bottom_radius = 0.003
-height = 1.0
-radial_segments = 12
-rings = 1
+[sub_resource type="BoxMesh" id="hand_mesh"]
+size = Vector3(0.03, 0.03, 0.08)
 
 [node name="Pour3D" type="Node3D"]
 script = ExtResource("1_pour")
@@ -64,45 +69,92 @@ script = ExtResource("1_pour")
 environment = SubResource("env")
 
 [node name="Sun" type="DirectionalLight3D" parent="."]
-transform = Transform3D(0.866, -0.25, 0.433, 0, 0.866, 0.5, -0.5, -0.433, 0.75, 0, 1, 0)
+transform = Transform3D(0.866, -0.25, 0.433, 0, 0.866, 0.5, -0.5, -0.433, 0.75, 0, 2, 0)
 shadow_enabled = true
 
+[node name="Floor" type="MeshInstance3D" parent="."]
+mesh = SubResource("floor_mesh")
+
 [node name="Table" type="MeshInstance3D" parent="."]
-transform = Transform3D(1, 0, 0, 0, 1, 0, 0, 0, 1, 0, 0.088, 0)
+transform = Transform3D(1, 0, 0, 0, 1, 0, 0, 0, 1, 0, 0.88, 0)
 mesh = SubResource("table_mesh")
 
-[node name="Cup" parent="." instance=ExtResource("3_cup")]
+[node name="Mug" type="Node3D" parent="."]
+transform = Transform3D(0.62, 0, 0, 0, 0.62, 0, 0, 0, 0.62, 0, 0.8454, 0)
+script = ExtResource("7_vessel")
+inner_radius = 0.073
+floor_y = 0.1
+rim_y = 0.186
+taper = 0.78
+volume_ml = 60.0
+surface_path = NodePath("../MugSurface")
+grab_point = Vector3(-0.11, 0.135, 0)
 
-[node name="CoffeeSurface" type="MeshInstance3D" parent="Cup"]
-transform = Transform3D(1, 0, 0, 0, 1, 0, 0, 0, 1, 0, 0.172, 0)
+[node name="Model" parent="Mug" instance=ExtResource("3_cup")]
+
+[node name="Jug" type="Node3D" parent="."]
+transform = Transform3D(0.27, 0, 0, 0, 0.27, 0, 0, 0, 0.27, 0.18, 0.8752, 0.05)
+script = ExtResource("7_vessel")
+inner_radius = 0.135
+floor_y = 0.105
+rim_y = 0.46
+taper = 0.0
+volume_ml = 350.0
+surface_path = NodePath("../JugSurface")
+grab_point = Vector3(0.24, 0.3, 0)
+
+[node name="Model" parent="Jug" instance=ExtResource("4_jug")]
+
+[node name="Spout" type="Marker3D" parent="Jug"]
+transform = Transform3D(1, 0, 0, 0, 1, 0, 0, 0, 1, -0.19, 0.433, 0)
+
+[node name="MugSurface" type="MeshInstance3D" parent="."]
 mesh = SubResource("surface_mesh")
-material_override = SubResource("surface_mat")
+material_override = SubResource("mug_surface_mat")
 
-[node name="Slice" type="MeshInstance3D" parent="Cup"]
-transform = Transform3D(1, 0, 0, 0, 1, 0, 0, 0, 1, 0, 0.134, 0)
+[node name="JugSurface" type="MeshInstance3D" parent="."]
+mesh = SubResource("surface_mesh")
+material_override = SubResource("jug_surface_mat")
+
+[node name="Slice" type="MeshInstance3D" parent="."]
 mesh = SubResource("slice_mesh")
 material_override = SubResource("slice_mat")
 
-[node name="JugRig" type="Node3D" parent="."]
-
-[node name="Tilt" type="Node3D" parent="JugRig"]
-
-[node name="Jug" parent="JugRig/Tilt" instance=ExtResource("4_jug")]
-transform = Transform3D(1, 0, 0, 0, 1, 0, 0, 0, 1, 0, -0.3, 0)
-
-[node name="Spout" type="Marker3D" parent="JugRig/Tilt"]
-transform = Transform3D(1, 0, 0, 0, 1, 0, 0, 0, 1, -0.194, 0.131, 0)
-
-[node name="Stream" type="MeshInstance3D" parent="."]
-visible = false
-mesh = SubResource("stream_mesh")
+[node name="Stream" type="Node3D" parent="."]
 
 [node name="CameraPivot" type="Node3D" parent="."]
 
 [node name="Camera3D" type="Camera3D" parent="CameraPivot"]
-transform = Transform3D(1, 0, 0, 0, 1, 0, 0, 0, 1, 0, 0, 0.55)
 near = 0.01
 fov = 50.0
+
+[node name="XROrigin3D" type="XROrigin3D" parent="."]
+transform = Transform3D(1, 0, 0, 0, 1, 0, 0, 0, 1, 0, 0, 0.45)
+
+[node name="XRCamera3D" type="XRCamera3D" parent="XROrigin3D"]
+transform = Transform3D(1, 0, 0, 0, 1, 0, 0, 0, 1, 0, 1.6, 0)
+near = 0.01
+
+[node name="LeftHand" type="XRController3D" parent="XROrigin3D"]
+tracker = &"left_hand"
+pose = &"grip_pose"
+
+[node name="Mesh" type="MeshInstance3D" parent="XROrigin3D/LeftHand"]
+mesh = SubResource("hand_mesh")
+
+[node name="RightHand" type="XRController3D" parent="XROrigin3D"]
+tracker = &"right_hand"
+pose = &"grip_pose"
+
+[node name="Mesh" type="MeshInstance3D" parent="XROrigin3D/RightHand"]
+mesh = SubResource("hand_mesh")
+
+[node name="Info" type="Label3D" parent="."]
+pixel_size = 0.0002
+billboard = 1
+double_sized = true
+font_size = 40
+outline_size = 8
 
 [node name="Fluids2D" type="Node" parent="."]
 script = ExtResource("2_fluids")
@@ -113,7 +165,7 @@ script = ExtResource("2_fluids")
 offset_left = 10.0
 offset_top = 10.0
 offset_right = 900.0
-offset_bottom = 60.0
+offset_bottom = 220.0
 theme_override_colors/font_outline_color = Color(0, 0, 0, 1)
 theme_override_constants/outline_size = 4
 

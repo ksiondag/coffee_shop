@@ -1,0 +1,14 @@
+[remap]
+
+importer="glsl"
+type="RDShaderFile"
+uid="uid://6n14xyptex6"
+path="res://.godot/imported/frame_spin.glsl-9981e4ecb04d83288919597402bbe6e7.res"
+
+[deps]
+
+source_file="res://prototype3d/shaders/frame_spin.glsl"
+dest_files=["res://.godot/imported/frame_spin.glsl-9981e4ecb04d83288919597402bbe6e7.res"]
+
+[params]
+

@@ -32,14 +32,14 @@ func dispatch(images: Array, push: PackedFloat32Array, size: Vector3i) -> void:
 		u.binding = i
 		u.add_id(images[i])
 		uniforms.append(u)
-	var set := UniformSetCacheRD.get_cache(shader, 0, uniforms)
+	var uniform_set := UniformSetCacheRD.get_cache(shader, 0, uniforms)
 	while push.size() % 4 != 0:
 		push.append(0.0)
 	var bytes := push.to_byte_array()
 
 	var cl := rd.compute_list_begin()
 	rd.compute_list_bind_compute_pipeline(cl, pipeline)
-	rd.compute_list_bind_uniform_set(cl, set, 0)
+	rd.compute_list_bind_uniform_set(cl, uniform_set, 0)
 	rd.compute_list_set_push_constant(cl, bytes, bytes.size())
 	rd.compute_list_dispatch(
 		cl,
