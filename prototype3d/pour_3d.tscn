@@ -1,0 +1,116 @@
+[gd_scene format=3]
+
+[ext_resource type="Script" path="res://prototype3d/pour_3d.gd" id="1_pour"]
+[ext_resource type="Script" path="res://fluid/fluids2d.gd" id="2_fluids"]
+[ext_resource type="PackedScene" path="res://prototype3d/models/latteCup.fbx" id="3_cup"]
+[ext_resource type="PackedScene" path="res://prototype3d/models/milkJug.fbx" id="4_jug"]
+[ext_resource type="Shader" path="res://prototype3d/coffee_surface.gdshader" id="5_surface"]
+
+[sub_resource type="ProceduralSkyMaterial" id="sky_mat"]
+sky_top_color = Color(0.55, 0.6, 0.7, 1)
+sky_horizon_color = Color(0.8, 0.75, 0.7, 1)
+ground_bottom_color = Color(0.2, 0.17, 0.15, 1)
+ground_horizon_color = Color(0.8, 0.75, 0.7, 1)
+
+[sub_resource type="Sky" id="sky"]
+sky_material = SubResource("sky_mat")
+
+[sub_resource type="Environment" id="env"]
+background_mode = 2
+sky = SubResource("sky")
+ambient_light_source = 3
+reflected_light_source = 2
+tonemap_mode = 2
+
+[sub_resource type="StandardMaterial3D" id="table_mat"]
+albedo_color = Color(0.42, 0.28, 0.18, 1)
+roughness = 0.6
+
+[sub_resource type="PlaneMesh" id="table_mesh"]
+material = SubResource("table_mat")
+size = Vector2(2, 2)
+
+[sub_resource type="ShaderMaterial" id="surface_mat"]
+render_priority = 0
+shader = ExtResource("5_surface")
+
+[sub_resource type="PlaneMesh" id="surface_mesh"]
+size = Vector2(0.144, 0.144)
+
+[sub_resource type="StandardMaterial3D" id="stream_mat"]
+albedo_color = Color(0.97, 0.93, 0.85, 1)
+roughness = 0.3
+
+[sub_resource type="CylinderMesh" id="stream_mesh"]
+material = SubResource("stream_mat")
+top_radius = 0.004
+bottom_radius = 0.003
+height = 1.0
+radial_segments = 12
+rings = 1
+
+[node name="Pour3D" type="Node3D"]
+script = ExtResource("1_pour")
+
+[node name="WorldEnvironment" type="WorldEnvironment" parent="."]
+environment = SubResource("env")
+
+[node name="Sun" type="DirectionalLight3D" parent="."]
+transform = Transform3D(0.866, -0.25, 0.433, 0, 0.866, 0.5, -0.5, -0.433, 0.75, 0, 1, 0)
+shadow_enabled = true
+
+[node name="Table" type="MeshInstance3D" parent="."]
+transform = Transform3D(1, 0, 0, 0, 1, 0, 0, 0, 1, 0, 0.088, 0)
+mesh = SubResource("table_mesh")
+
+[node name="Cup" parent="." instance=ExtResource("3_cup")]
+
+[node name="CoffeeSurface" type="MeshInstance3D" parent="Cup"]
+transform = Transform3D(1, 0, 0, 0, 1, 0, 0, 0, 1, 0, 0.172, 0)
+mesh = SubResource("surface_mesh")
+material_override = SubResource("surface_mat")
+
+[node name="JugRig" type="Node3D" parent="."]
+
+[node name="Tilt" type="Node3D" parent="JugRig"]
+
+[node name="Jug" parent="JugRig/Tilt" instance=ExtResource("4_jug")]
+transform = Transform3D(1, 0, 0, 0, 1, 0, 0, 0, 1, 0, -0.3, 0)
+
+[node name="Spout" type="Marker3D" parent="JugRig/Tilt"]
+transform = Transform3D(1, 0, 0, 0, 1, 0, 0, 0, 1, -0.194, 0.131, 0)
+
+[node name="Stream" type="MeshInstance3D" parent="."]
+visible = false
+mesh = SubResource("stream_mesh")
+
+[node name="CameraPivot" type="Node3D" parent="."]
+
+[node name="Camera3D" type="Camera3D" parent="CameraPivot"]
+transform = Transform3D(1, 0, 0, 0, 1, 0, 0, 0, 1, 0, 0, 0.55)
+near = 0.01
+fov = 50.0
+
+[node name="Fluids2D" type="Node" parent="."]
+script = ExtResource("2_fluids")
+
+[node name="UI" type="CanvasLayer" parent="."]
+
+[node name="Help" type="Label" parent="UI"]
+offset_left = 10.0
+offset_top = 10.0
+offset_right = 900.0
+offset_bottom = 60.0
+theme_override_colors/font_outline_color = Color(0, 0, 0, 1)
+theme_override_constants/outline_size = 4
+
+[node name="Panel" type="PanelContainer" parent="UI"]
+anchors_preset = 1
+anchor_left = 1.0
+anchor_right = 1.0
+offset_left = -250.0
+offset_top = 10.0
+offset_right = -10.0
+offset_bottom = 400.0
+grow_horizontal = 0
+mouse_filter = 0
